@@ -3,6 +3,7 @@ import random
 import asyncio
 import threading
 import logging
+import signal
 import time
 import re
 import unicodedata
@@ -40,6 +41,7 @@ bot = commands.Bot(command_prefix="!", intents=intents)
 bot.remove_command("help")
 
 DIRECTORIO_REACCIONES = Path(__file__).parent / "assets" / "reacciones"
+DIRECTORIO_GIFS_ROL = Path(__file__).parent / "assets" / "rol"
 
 # Canal donde Soap haya visto actividad humana reciente.
 ultimo_canal_activo = {}
@@ -52,6 +54,8 @@ inicio_bot = time.time()
 contexto_conversacion = {}
 TIEMPO_CONTEXTO_CONVERSACION = 10 * 60
 MAX_CONTEXTOS_CONVERSACION = 1000
+cerrando_bot = False
+senales_cierre_instaladas = False
 
 # =========================================================
 # SERVIDOR HTTP PARA RENDER
@@ -449,6 +453,90 @@ async def on_ready():
     logger.info("Soap conectado como %s", bot.user)
     if not charla_espontanea.is_running():
         charla_espontanea.start()
+    if not mantenimiento_memoria.is_running():
+        mantenimiento_memoria.start()
+    instalar_senales_cierre()
+
+
+@tasks.loop(minutes=5)
+async def mantenimiento_memoria():
+    ahora = time.time()
+    expiradas = [
+        clave
+        for clave, (_, actualizado) in contexto_conversacion.items()
+        if ahora - actualizado > TIEMPO_CONTEXTO_CONVERSACION
+    ]
+    for clave in expiradas:
+        contexto_conversacion.pop(clave, None)
+
+
+@mantenimiento_memoria.before_loop
+async def antes_de_mantenimiento_memoria():
+    await bot.wait_until_ready()
+
+
+async def apagar_bot(motivo):
+    global cerrando_bot
+    if cerrando_bot:
+        return
+    cerrando_bot = True
+    for tarea in (charla_espontanea, mantenimiento_memoria):
+        if tarea.is_running():
+            tarea.cancel()
+
+    despedida = (
+        "Soap fuera de servicio por mantenimiento. Borro mi memoria temporal para empezar "
+        "fresco la próxima vez. Cuídense, equipo. 🫡"
+    )
+    canales_recientes = sorted(
+        (
+            (canal_id, ultima_actividad)
+            for canal_id, ultima_actividad in ultimo_canal_activo.items()
+            if time.time() - ultima_actividad < 60 * 60
+        ),
+        key=lambda item: item[1],
+        reverse=True
+    )
+    despedida_enviada = False
+
+    for canal_id, _ in canales_recientes:
+        canal = bot.get_channel(canal_id)
+        if canal is None:
+            continue
+        try:
+            await canal.send(despedida)
+            despedida_enviada = True
+            break
+        except (discord.Forbidden, discord.HTTPException) as error:
+            logger.warning(
+                "No pude enviar la despedida de Soap al canal %s: %s",
+                canal_id,
+                error
+            )
+
+    if not despedida_enviada:
+        logger.warning("No había un canal reciente disponible para despedir a Soap.")
+
+    contexto_conversacion.clear()
+    logger.info("Memoria temporal borrada; Soap se está cerrando (%s).", motivo)
+    await bot.close()
+
+
+def instalar_senales_cierre():
+    global senales_cierre_instaladas
+    if senales_cierre_instaladas:
+        return
+
+    loop = asyncio.get_running_loop()
+    for senal in (signal.SIGTERM, signal.SIGINT):
+        try:
+            loop.add_signal_handler(
+                senal,
+                lambda senal=senal: asyncio.create_task(apagar_bot(senal.name))
+            )
+        except (NotImplementedError, RuntimeError) as error:
+            logger.warning("No pude instalar el cierre limpio para %s: %s", senal.name, error)
+    senales_cierre_instaladas = True
 
 
 REACCIONES_COMANDOS = {
@@ -464,6 +552,10 @@ REACCIONES_COMANDOS = {
     "dato": "📋",
     "arma": "🔫",
     "clase": "🧰",
+    "rol": "🎭",
+    "kiss": "💋",
+    "kill": "⚔️",
+    "preñar": "🍼",
     "cod": "📰",
     "warzone": "🎮",
     "kesto": "🎥",
@@ -573,7 +665,9 @@ async def ayuda(ctx):
             "`!kick @usuario motivo` — Expulsa (moderadores)\n"
             "`!ban @usuario motivo` — Banea (moderadores)\n"
             "`!llamada` — Plantilla de comunicación para la escuadra\n"
-            "`!estado` — Latencia y tiempo activa Soap"
+            "`!estado` — Latencia y tiempo activa Soap\n"
+            "`!rol` — Acciones de roleplay de broma (requieren confirmación)\n"
+            "`!kiss @persona`, `!kill @persona`, `!preñar @persona`"
         ),
         inline=False
     )
@@ -584,6 +678,116 @@ async def ayuda(ctx):
 @bot.command(name="hola")
 async def hola(ctx):
     await ctx.send(elegir(SALUDOS))
+
+
+@bot.command(name="rol")
+async def rol(ctx):
+    await ctx.send(
+        "**Acciones de roleplay (solo broma):** `!kiss @persona`, "
+        "`!kill @persona` o `!preñar @persona`. La persona mencionada debe "
+        "aceptar con ✅; puede rechazar con ❌. No se puede elegir al bot ni a ti mismo."
+    )
+
+
+async def confirmar_accion_rol(ctx, objetivo):
+    pregunta = await ctx.send(
+        f"{objetivo.mention}, {ctx.author.display_name} quiere iniciar una acción "
+        "de roleplay de broma contigo. Reacciona con ✅ para aceptar o ❌ para rechazar."
+    )
+    try:
+        await pregunta.add_reaction("✅")
+        await pregunta.add_reaction("❌")
+    except (discord.Forbidden, discord.HTTPException) as error:
+        logger.warning("No pude solicitar confirmación para el roleplay: %s", error)
+        await ctx.send("No puedo registrar la confirmación; la acción queda cancelada.")
+        return False
+
+    def reaccion_valida(reaccion, usuario):
+        return (
+            usuario.id == objetivo.id
+            and reaccion.message.id == pregunta.id
+            and str(reaccion.emoji) in {"✅", "❌"}
+        )
+
+    try:
+        reaccion, _ = await bot.wait_for(
+            "reaction_add",
+            timeout=60,
+            check=reaccion_valida
+        )
+    except asyncio.TimeoutError:
+        await ctx.send("No hubo respuesta en un minuto; acción cancelada.")
+        return False
+
+    if str(reaccion.emoji) != "✅":
+        await ctx.send("Acción rechazada. No se publicó el roleplay.")
+        return False
+
+    return True
+
+
+async def enviar_accion_rol(ctx, objetivo, texto, archivo, titulo):
+    if objetivo.bot or objetivo.id == ctx.author.id:
+        await ctx.send("Elige a otra persona del servidor; los bots y tú mismo no cuentan.")
+        return
+
+    if not await confirmar_accion_rol(ctx, objetivo):
+        return
+
+    ruta = DIRECTORIO_GIFS_ROL / archivo
+    if not ruta.is_file():
+        logger.error("No se encontró el GIF de roleplay: %s", ruta)
+        await ctx.send("No encuentro la animación de esta acción; no la publicaré sin ella.")
+        return
+
+    embed = discord.Embed(
+        title=titulo,
+        description=texto,
+        color=discord.Color.dark_green()
+    )
+    embed.set_image(url=f"attachment://{archivo}")
+    await ctx.send(
+        content=f"{ctx.author.mention} · {objetivo.mention}",
+        embed=embed,
+        file=discord.File(ruta, filename=archivo),
+        allowed_mentions=discord.AllowedMentions.none()
+    )
+
+
+@bot.command(name="kiss")
+async def kiss(ctx, objetivo: discord.Member):
+    await enviar_accion_rol(
+        ctx,
+        objetivo,
+        f"{ctx.author.display_name} le da un beso pequeño en la mejilla a "
+        f"{objetivo.display_name}. Roleplay de broma, con permiso 💛",
+        "kiss.gif",
+        "💋 Beso de anime"
+    )
+
+
+@bot.command(name="kill")
+async def kill(ctx, objetivo: discord.Member):
+    await enviar_accion_rol(
+        ctx,
+        objetivo,
+        f"{ctx.author.display_name} vence a {objetivo.display_name} en un duelo "
+        "de anime completamente ficticio. Sin daño real, solo efectos dramáticos ⚔️",
+        "fight.gif",
+        "⚔️ Duelo de anime"
+    )
+
+
+@bot.command(name="preñar")
+async def prenar(ctx, objetivo: discord.Member):
+    await enviar_accion_rol(
+        ctx,
+        objetivo,
+        f"{ctx.author.display_name} le deja a {objetivo.display_name} una "
+        "sorpresa de nueve meses en esta broma absurda del server 🍼",
+        "pregnancy_test.gif",
+        "🍼 Plot twist de nueve meses"
+    )
 
 
 @bot.command(name="soap")
