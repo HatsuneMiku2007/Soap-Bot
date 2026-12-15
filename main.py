@@ -5,6 +5,7 @@ import threading
 import logging
 import time
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 from datetime import datetime
 from email.utils import parsedate_to_datetime
@@ -34,6 +35,9 @@ intents.message_content = True
 intents.members = True
 
 bot = commands.Bot(command_prefix="!", intents=intents)
+bot.remove_command("help")
+
+DIRECTORIO_REACCIONES = Path(__file__).parent / "assets" / "reacciones"
 
 # Canal donde Soap haya visto actividad humana reciente.
 ultimo_canal_activo = {}
@@ -313,6 +317,77 @@ async def on_ready():
         charla_espontanea.start()
 
 
+REACCIONES_COMANDOS = {
+    "ayuda": "📖",
+    "hola": "👋",
+    "soap": "💬",
+    "broma": "😂",
+    "gustos": "☕",
+    "pregunta": "🤔",
+    "141": "🫡",
+    "consejo": "🎯",
+    "consejos": "🎯",
+    "dato": "📋",
+    "arma": "🔫",
+    "cod": "📰",
+    "warzone": "🎮",
+    "kesto": "🎥",
+    "novedades": "🛰️",
+    "limpiar": "🧹",
+    "kick": "👢",
+    "ban": "🔨"
+}
+
+
+@bot.event
+async def on_command_completion(ctx):
+    emoji = REACCIONES_COMANDOS.get(ctx.command.name)
+
+    if emoji is None:
+        return
+
+    try:
+        await ctx.message.add_reaction(emoji)
+    except (discord.Forbidden, discord.HTTPException) as error:
+        logger.warning("No pude reaccionar al comando !%s: %s", ctx.command.name, error)
+
+
+def tipo_reaccion_estado(respuesta):
+    texto = normalizar(respuesta)
+
+    if any(palabra in texto for palabra in ("mas o menos", "no estoy seguro", "podria ser")):
+        return "mas_o_menos"
+
+    if any(palabra in texto for palabra in ("no me gusta", "no aguanto", "odio", "no quiero")):
+        return "mal"
+
+    if any(palabra in texto for palabra in ("me gusta", "preferiblemente", "prefiero", "todo tranquilo")):
+        return "bien"
+
+    return None
+
+
+async def enviar_respuesta(ctx, respuesta):
+    tipo_reaccion = tipo_reaccion_estado(respuesta)
+    imagen = None
+
+    if tipo_reaccion:
+        imagen = next(
+            (
+                DIRECTORIO_REACCIONES / f"{tipo_reaccion}{extension}"
+                for extension in (".png", ".jpg", ".jpeg")
+                if (DIRECTORIO_REACCIONES / f"{tipo_reaccion}{extension}").is_file()
+            ),
+            None
+        )
+
+    if imagen:
+        await ctx.send(respuesta, file=discord.File(imagen))
+        return
+
+    await ctx.send(respuesta)
+
+
 @bot.command(name="ayuda")
 async def ayuda(ctx):
     embed = discord.Embed(
@@ -320,6 +395,8 @@ async def ayuda(ctx):
         description="Comandos disponibles para la Task Force 141.",
         color=discord.Color.dark_green()
     )
+    if ctx.bot.user and ctx.bot.user.display_avatar:
+        embed.set_thumbnail(url=ctx.bot.user.display_avatar.url)
     embed.add_field(
         name="Conversación",
         value=(
@@ -338,6 +415,7 @@ async def ayuda(ctx):
             "`!consejos` — Más consejos\n"
             "`!dato` — Curiosidad de CoD\n"
             "`!arma` — Consejo sobre armas\n"
+            "`!warzone` — Enlace de Warzone\n"
             "`!cod` — Enlace a las novedades oficiales\n"
             "`!novedades` — Últimas noticias disponibles\n"
             "`!kesto` — Recomendación de contenido de Kesto"
@@ -375,7 +453,7 @@ async def broma(ctx):
 
 @bot.command(name="gustos")
 async def gustos(ctx):
-    await ctx.send(elegir(GUSTOS))
+    await enviar_respuesta(ctx, elegir(GUSTOS))
 
 
 @bot.command(name="pregunta")
