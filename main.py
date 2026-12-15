@@ -26,7 +26,7 @@ MIKU_BOT_ID = int(os.getenv("MIKU_BOT_ID", "0"))
 
 COD_BLOG_URL = "https://www.callofduty.com/blog"
 COD_NEWS_FEED = "https://www.callofduty.com/rss"
-WARZONE_META_URL = "https://wzranked.com/loadouts"
+WARZONE_META_URL = "https://wzstats.gg/es"
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("Soap141")
@@ -893,7 +893,7 @@ async def clase(ctx):
     embed = discord.Embed(
         title="🧰 Loadouts y meta de Warzone",
         description=(
-            "Consulta los loadouts y las armas populares en WZRanked. "
+            "Consulta los loadouts y las armas populares en WZStats. "
             "Comprueba la fecha de actualización antes de copiar una clase: "
             "los parches pueden cambiar el meta."
         ),
@@ -920,7 +920,7 @@ async def clase(ctx):
     )
     embed.add_field(
         name="Loadouts de la comunidad",
-        value=f"[Abrir la página de loadouts de WZRanked]({WARZONE_META_URL})",
+        value=f"[Abrir WZStats en español]({WARZONE_META_URL})",
         inline=False
     )
     embed.set_footer(
