@@ -434,7 +434,7 @@ def responder_gustos(texto):
     if any(p in t for p in ["integrante favorito", "miembro favorito", "mejor integrante", "mejor miembro", "quien es tu favorito", "quién es tu favorito"]):
         return elegir(RESPUESTAS_GUSTOS["favorito"])
 
-    if any(p in t for p in ["qué te gusta", "que te gusta", "tus gustos", "qué opinas de", "que opinas de"]):
+    if any(p in t for p in ["qué te gusta", "que te gusta", "tus gustos"]):
         return elegir(GUSTOS)
 
     return None
@@ -1292,9 +1292,16 @@ def detectar_tema_conversacion(texto):
     t = normalizar(texto)
     palabras = set(re.findall(r"\w+", t))
 
-    if palabras.intersection({"warzone", "wz", "resurgimiento", "resurgence"}):
+    mapas_warzone = ("isla renacimiento", "hajin", "zodiac")
+    if (
+        palabras.intersection({"warzone", "wz", "resurgimiento", "resurgence"})
+        or any(mapa in t for mapa in mapas_warzone)
+    ):
         return "warzone"
-    if palabras.intersection({"clase", "loadout", "meta", "accesorios", "equipamiento"}):
+    if palabras.intersection({
+        "clase", "loadout", "meta", "accesorio", "accesorios",
+        "build", "builds", "equipamiento"
+    }):
         return "loadout"
     if palabras.intersection({"ghost", "price", "gaz", "mactavish"}):
         return "141"
@@ -1304,8 +1311,10 @@ def detectar_tema_conversacion(texto):
         return "multijugador"
     if palabras.intersection({"zombies", "zombi"}):
         return "zombies"
-    if palabras.intersection({"arma", "armas", "retroceso", "punteria", "accesorio"}):
+    if palabras.intersection({"arma", "armas", "retroceso", "punteria", "puntería"}):
         return "armas"
+    if palabras.intersection({"rotacion", "rotaciones", "duelo", "duelos", "escuadra", "economia", "practica"}):
+        return "warzone"
     if palabras.intersection({"call", "duty", "cod", "black", "ops", "modern", "warfare"}):
         return "cod"
 
@@ -1317,7 +1326,8 @@ def es_seguimiento_conversacional(texto):
     palabras = set(tokens)
     frases = (
         "y eso", "y despues", "y entonces", "por que", "como asi",
-        "cuentame mas", "dime mas", "cual recomiendas", "y cual"
+        "cuentame mas", "dime mas", "cual recomiendas", "y cual",
+        "que quieres decir", "como funciona", "puedes explicar", "donde"
     )
     inicio = tokens[0] if tokens else ""
     return (
@@ -1334,6 +1344,8 @@ def responder_conversacion(texto, tema_previo=None):
     palabras = set(re.findall(r"\w+", t))
 
     saludo = palabras.intersection({"hola", "buenas", "hey", "ey"})
+    if "que tal" in t or "como estas" in t:
+        return elegir(SALUDOS), tema_previo
     if saludo or any(frase in t for frase in ("buenos dias", "buenas tardes", "buenas noches")):
         return elegir(SALUDOS), tema_previo
 
@@ -1378,18 +1390,81 @@ def responder_conversacion(texto, tema_previo=None):
             return respuesta, detectar_tema_conversacion(t) or tema_previo
 
     tema = detectar_tema_conversacion(t)
-    if tema is None and tema_previo and es_seguimiento_conversacional(t):
+    seguimiento = tema_previo and es_seguimiento_conversacional(t)
+    if tema_previo == "warzone" and palabras.intersection({"mapa", "mapas", "donde", "ruta", "rotacion"}):
+        return (
+            "¿Buscas una ruta, un punto de aterrizaje o una rotación? Dime el mapa y si juegas "
+            "Battle Royale o Resurgimiento; no quiero mezclar rutas de modos distintos.",
+            "warzone"
+        )
+
+    if tema is None and seguimiento:
+        if tema_previo == "loadout":
+            return (
+                "El meta es una referencia, no una orden. Fíjate en el parche, el modo y la distancia: "
+                "una build popular puede no encajar con tu control o tu estilo. ¿Qué arma estás probando?",
+                "loadout"
+            )
         tema = tema_previo
 
     if tema == "141":
         return elegir(OPINIONES_141), tema
 
-    if tema in {"warzone", "loadout", "armas"}:
-        if tema == "loadout" or palabras.intersection({"arma", "armas", "clase", "meta", "accesorios"}):
+    if tema in {"warzone", "loadout"}:
+        busca_loadout = bool(palabras.intersection({
+            "arma", "armas", "clase", "meta", "accesorio",
+            "accesorios", "loadout", "build", "builds", "equipamiento"
+        }))
+        menciona_warzone = bool(palabras.intersection({
+            "warzone", "wz", "resurgimiento", "resurgence"
+        })) or any(mapa in t for mapa in ("isla renacimiento", "hajin", "zodiac"))
+        mapa_mencionado = next(
+            (mapa.title() for mapa in ("isla renacimiento", "hajin", "zodiac") if mapa in t),
+            None
+        )
+
+        if "que es" in t and "gulag" in palabras:
             return (
-                "Para clases de Warzone, revisa WZStats y la fecha del parche antes de copiar una build: "
+                "El Gulag, en las versiones que lo incluyen, es un duelo que puede darte otra "
+                "oportunidad de volver a la partida. No está presente en todos los modos o temporadas.",
+                "warzone"
+            )
+        if "que es" in t and palabras.intersection({"resurgimiento", "resurgence"}):
+            return (
+                "Resurgimiento es un modo de Warzone con reapariciones bajo condiciones del equipo "
+                "y temporizador. Las reglas exactas pueden variar por lista y temporada.",
+                "warzone"
+            )
+        if "que es" in t and palabras.intersection({"warzone", "wz"}):
+            return (
+                "Warzone es el modo Battle Royale de Call of Duty. Sus mapas, listas y reglas cambian "
+                "con las temporadas; dime qué parte quieres entender y te la explico.",
+                "warzone"
+            )
+
+        if (
+            (busca_loadout or tema_previo == "loadout")
+            and (menciona_warzone or tema_previo in {"warzone", "loadout"})
+        ):
+            detalle_mapa = f" para {mapa_mencionado}" if mapa_mencionado else ""
+            return (
+                f"Para clases de Warzone{detalle_mapa}, revisa WZStats y la fecha del parche antes de copiar una build: "
                 "el meta cambia. Aquí tienes la página en español: https://wzstats.gg/es",
                 "loadout"
+            )
+
+        if tema == "loadout" and not menciona_warzone:
+            return (
+                "¿Para qué juego y modo buscas una clase? Las armas y el balance cambian entre "
+                "Warzone y el multijugador; dime también la distancia que quieres cubrir.",
+                "loadout"
+            )
+
+        if mapa_mencionado:
+            return (
+                f"¿Qué buscas para {mapa_mencionado}: una ruta, una rotación o una clase? "
+                "Dime también el modo para no mezclar estrategias distintas.",
+                "warzone"
             )
 
         tema_consejo = next(
@@ -1413,6 +1488,13 @@ def responder_conversacion(texto, tema_previo=None):
             if categoria in {"rotaciones", "duelos", "escuadra", "resurgimiento"}
         ])
         return consejo, "warzone"
+
+    if tema == "armas":
+        return (
+            "No hay un arma universal. Dime el Call of Duty, modo y distancia que juegas; "
+            "así puedo orientar la elección sin pasarte una clase desactualizada.",
+            "armas"
+        )
 
     if tema == "campana":
         return (
