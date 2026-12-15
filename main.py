@@ -26,6 +26,7 @@ MIKU_BOT_ID = int(os.getenv("MIKU_BOT_ID", "0"))
 
 COD_BLOG_URL = "https://www.callofduty.com/blog"
 COD_NEWS_FEED = "https://www.callofduty.com/rss"
+WARZONE_META_URL = "https://wzranked.com/loadouts"
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("Soap141")
@@ -458,6 +459,7 @@ REACCIONES_COMANDOS = {
     "consejos": "🎯",
     "dato": "📋",
     "arma": "🔫",
+    "clase": "🧰",
     "cod": "📰",
     "warzone": "🎮",
     "kesto": "🎥",
@@ -549,6 +551,7 @@ async def ayuda(ctx):
             "`!consejos [tema]` — Hasta tres consejos del mismo tema\n"
             "`!dato` — Curiosidad de CoD\n"
             "`!arma` — Consejo sobre armas\n"
+            "`!clase` — Loadouts y meta de Warzone\n"
             "`!quiz [categoría] [dificultad]` — Quiz de campaña, multi o Warzone\n"
             "`!practica` — Rutina corta para mejorar\n"
             "`!warzone` — Enlace de Warzone\n"
@@ -883,6 +886,47 @@ async def dato(ctx):
 @bot.command(name="arma")
 async def arma(ctx):
     await ctx.send(elegir(ARMAS))
+
+
+@bot.command(name="clase")
+async def clase(ctx):
+    embed = discord.Embed(
+        title="🧰 Loadouts y meta de Warzone",
+        description=(
+            "Consulta los loadouts y las armas populares en WZRanked. "
+            "Comprueba la fecha de actualización antes de copiar una clase: "
+            "los parches pueden cambiar el meta."
+        ),
+        color=discord.Color.dark_green(),
+        url=WARZONE_META_URL
+    )
+    embed.add_field(
+        name="Contexto de temporada",
+        value=(
+            "Tomando como referencia la integración de MW4 y la Temporada 1 "
+            "Recargada que mencionaste: Isla Renacimiento, Hajin y Zodiac. "
+            "No doy Verdansk por disponible mientras no esté confirmado."
+        ),
+        inline=False
+    )
+    embed.add_field(
+        name="Cómo elegir",
+        value=(
+            "Compara fecha, modo y distancia de combate. Una clase para "
+            "Resurgimiento o Isla Renacimiento no necesariamente rinde igual "
+            "que una pensada para un mapa grande."
+        ),
+        inline=False
+    )
+    embed.add_field(
+        name="Loadouts de la comunidad",
+        value=f"[Abrir la página de loadouts de WZRanked]({WARZONE_META_URL})",
+        inline=False
+    )
+    embed.set_footer(
+        text="No invento accesorios ni estadísticas: verifica el parche y prueba la clase en partida."
+    )
+    await ctx.send(embed=embed)
 
 
 @bot.command(name="cod")
