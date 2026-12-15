@@ -4,6 +4,7 @@ import asyncio
 import threading
 import logging
 import time
+import re
 import unicodedata
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -48,6 +49,9 @@ ultimo_mensaje_espontaneo = {}
 cooldown_respuestas = {}
 cooldown_miku = {}
 inicio_bot = time.time()
+contexto_conversacion = {}
+TIEMPO_CONTEXTO_CONVERSACION = 10 * 60
+MAX_CONTEXTOS_CONVERSACION = 1000
 
 # =========================================================
 # SERVIDOR HTTP PARA RENDER
@@ -535,7 +539,7 @@ async def ayuda(ctx):
     embed.add_field(
         name="Conversación",
         value=(
-            "`!soap` — Habla conmigo\n"
+            "`!soap [mensaje]` — Conversa conmigo; recuerdo el tema 10 min (solo en memoria)\n"
             "`!gustos` — Mis preferencias y opiniones\n"
             "`!pregunta` — Pregunta aleatoria para el equipo\n"
             "`!141` — Mi opinión sobre el equipo\n"
@@ -583,7 +587,15 @@ async def hola(ctx):
 
 
 @bot.command(name="soap")
-async def soap(ctx):
+async def soap(ctx, *, texto=None):
+    if texto:
+        clave = (ctx.channel.id, ctx.author.id)
+        tema_previo = obtener_contexto_conversacion(clave)
+        respuesta, tema = responder_conversacion(texto, tema_previo)
+        guardar_contexto_conversacion(clave, tema)
+        await ctx.send(respuesta)
+        return
+
     await ctx.send(elegir(BROMAS + COMENTARIOS + GUSTOS))
 
 
@@ -1233,40 +1245,203 @@ FRASES_MIKU = [
 ]
 
 
-def es_mensaje_para_soap(texto):
+def obtener_contexto_conversacion(clave):
+    contexto = contexto_conversacion.get(clave)
+    if contexto is None:
+        return None
+
+    tema, actualizado = contexto
+    if time.time() - actualizado > TIEMPO_CONTEXTO_CONVERSACION:
+        contexto_conversacion.pop(clave, None)
+        return None
+
+    return tema
+
+
+def guardar_contexto_conversacion(clave, tema):
+    if tema is None:
+        return
+
+    contexto_conversacion[clave] = (tema, time.time())
+    if len(contexto_conversacion) > MAX_CONTEXTOS_CONVERSACION:
+        mas_antiguos = sorted(
+            contexto_conversacion,
+            key=lambda item: contexto_conversacion[item][1]
+        )
+        for clave_antigua in mas_antiguos[:len(contexto_conversacion) - MAX_CONTEXTOS_CONVERSACION]:
+            contexto_conversacion.pop(clave_antigua, None)
+
+
+def es_mensaje_para_soap(message):
+    contenido = normalizar(message.content)
+    if re.search(r"\b(?:soap|mactavish)\b", contenido):
+        return True
+
+    referencia = message.reference
+    mensaje_referenciado = getattr(referencia, "resolved", None)
+    autor_referenciado = getattr(mensaje_referenciado, "author", None)
+    return (
+        referencia is not None
+        and autor_referenciado is not None
+        and bot.user is not None
+        and autor_referenciado.id == bot.user.id
+    )
+
+
+def detectar_tema_conversacion(texto):
     t = normalizar(texto)
+    palabras = set(re.findall(r"\w+", t))
 
-    activadores = [
-        "soap", "mactavish", "sargento", "soldado",
-        "task force", "141", "warzone", "call of duty"
-    ]
-
-    return any(p in t for p in activadores)
-
-
-def detectar_tema(texto):
-    t = normalizar(texto)
-
-    if any(p in t for p in ["hola", "buenas", "buenos dias", "buenas noches", "qué tal", "que tal"]):
-        return elegir(SALUDOS)
-
-    if any(p in t for p in ["jajaja", "xd", "lol", "que risa", "qué risa"]):
-        return elegir(BROMAS)
-
-    if any(p in t for p in ["consejo", "como mejorar", "cómo mejorar", "warzone"]):
-        _, consejo_seleccionado = elegir(CONSEJOS_WARZONE)
-        return consejo_seleccionado
-
-    if any(p in t for p in ["dato", "curiosidad", "sabias que", "sabías que"]):
-        return elegir(DATOS_COD)
-
-    if any(p in t for p in ["ghost", "price", "gaz", "141"]):
-        return elegir(OPINIONES_141)
-
-    if any(p in t for p in ["aburrido", "aburrida", "no hay nada que hacer"]):
-        return elegir(PREGUNTAS_SOAP)
+    if palabras.intersection({"warzone", "wz", "resurgimiento", "resurgence"}):
+        return "warzone"
+    if palabras.intersection({"clase", "loadout", "meta", "accesorios", "equipamiento"}):
+        return "loadout"
+    if palabras.intersection({"ghost", "price", "gaz", "mactavish"}):
+        return "141"
+    if palabras.intersection({"campana", "historia", "misiones", "personajes"}):
+        return "campana"
+    if palabras.intersection({"multijugador", "multiplayer", "mapa", "mapas", "modo"}):
+        return "multijugador"
+    if palabras.intersection({"zombies", "zombi"}):
+        return "zombies"
+    if palabras.intersection({"arma", "armas", "retroceso", "punteria", "accesorio"}):
+        return "armas"
+    if palabras.intersection({"call", "duty", "cod", "black", "ops", "modern", "warfare"}):
+        return "cod"
 
     return None
+
+
+def es_seguimiento_conversacional(texto):
+    tokens = re.findall(r"\w+", normalizar(texto))
+    palabras = set(tokens)
+    frases = (
+        "y eso", "y despues", "y entonces", "por que", "como asi",
+        "cuentame mas", "dime mas", "cual recomiendas", "y cual"
+    )
+    inicio = tokens[0] if tokens else ""
+    return (
+        any(frase in normalizar(texto) for frase in frases)
+        or (
+            len(palabras) <= 7
+            and inicio in {"y", "eso", "entonces", "cual", "que", "como"}
+        )
+    )
+
+
+def responder_conversacion(texto, tema_previo=None):
+    t = normalizar(texto)
+    palabras = set(re.findall(r"\w+", t))
+
+    saludo = palabras.intersection({"hola", "buenas", "hey", "ey"})
+    if saludo or any(frase in t for frase in ("buenos dias", "buenas tardes", "buenas noches")):
+        return elegir(SALUDOS), tema_previo
+
+    if palabras.intersection({"gracias", "agradecido", "agradecida"}):
+        return elegir([
+            "A la orden. Para eso está el equipo.",
+            "No hay de qué. Me debes una ronda cuando volvamos del despliegue.",
+            "Cuando necesites algo, avisa. Intentaré no hacer explotar nada."
+        ]), tema_previo
+
+    if any(frase in t for frase in (
+        "estoy cansado", "estoy cansada", "me siento cansado", "me siento cansada",
+        "estoy frustrado", "estoy frustrada", "me siento frustrado", "me siento frustrada",
+        "estoy agobiado", "estoy agobiada", "me siento agobiado", "me siento agobiada"
+    )):
+        return elegir([
+            "Te entiendo, compañero. Tómate un respiro; ninguna partida merece que acabes peor.",
+            "A veces toca bajar el ritmo y reagruparse. La siguiente operación puede esperar un minuto.",
+            "No pasa nada por estar agotado. Descansa un poco y luego vemos el siguiente paso."
+        ]), tema_previo
+
+    if any(frase in t for frase in (
+        "estoy bien", "me siento bien", "estoy genial", "me siento genial",
+        "estoy contento", "estoy contenta", "me siento feliz", "estoy feliz"
+    )):
+        return elegir([
+            "Me alegro. Aprovechemos que el día va a favor nuestro.",
+            "Eso quería oír. Mantén esa moral cuando empiece el despliegue.",
+            "Bien. Con el equipo en forma, ya tenemos media operación ganada."
+        ]), tema_previo
+
+    if palabras.intersection({"jajaja", "jeje", "xd", "lol"}):
+        return elegir(BROMAS), tema_previo
+
+    pregunta_personal = any(frase in t for frase in (
+        "que opinas", "que piensas", "te gusta", "tu favorito",
+        "tu favorita", "que prefieres", "quien es tu favorito"
+    ))
+    if pregunta_personal:
+        respuesta = responder_gustos(t)
+        if respuesta:
+            return respuesta, detectar_tema_conversacion(t) or tema_previo
+
+    tema = detectar_tema_conversacion(t)
+    if tema is None and tema_previo and es_seguimiento_conversacional(t):
+        tema = tema_previo
+
+    if tema == "141":
+        return elegir(OPINIONES_141), tema
+
+    if tema in {"warzone", "loadout", "armas"}:
+        if tema == "loadout" or palabras.intersection({"arma", "armas", "clase", "meta", "accesorios"}):
+            return (
+                "Para clases de Warzone, revisa WZStats y la fecha del parche antes de copiar una build: "
+                "el meta cambia. Aquí tienes la página en español: https://wzstats.gg/es",
+                "loadout"
+            )
+
+        tema_consejo = next(
+            (
+                categoria
+                for alias, categoria in TEMAS_CONSEJO.items()
+                if re.search(rf"\b{re.escape(alias)}\b", t)
+            ),
+            None
+        )
+        if tema_consejo:
+            consejos_tema = [
+                consejo for categoria, consejo in CONSEJOS_WARZONE
+                if categoria == tema_consejo
+            ]
+            return elegir(consejos_tema), "warzone"
+
+        consejo = elegir([
+            texto_consejo
+            for categoria, texto_consejo in CONSEJOS_WARZONE
+            if categoria in {"rotaciones", "duelos", "escuadra", "resurgimiento"}
+        ])
+        return consejo, "warzone"
+
+    if tema == "campana":
+        return (
+            "¿De qué entrega o misión hablamos? Las campañas de Modern Warfare original y la nueva "
+            "continuidad no comparten todos los acontecimientos.",
+            tema
+        )
+
+    if tema == "multijugador":
+        return (
+            "Depende del título y del mapa. Dime cuál juegas y si buscas ayuda con rutas, objetivos "
+            "o una clase; no te voy a vender una recomendación universal.",
+            tema
+        )
+
+    if tema == "zombies":
+        return (
+            "Zombies cambia bastante entre entregas. Dime cuál estás jugando y te ayudo con el mapa, "
+            "el objetivo o una ruta de preparación.",
+            tema
+        )
+
+    if tema == "cod":
+        return elegir(DATOS_COD), tema
+
+    return (
+        "Te escucho, compañero. ¿Hablamos de Warzone, de alguna campaña o de una operación de la 141?",
+        tema_previo
+    )
 
 
 @bot.event
@@ -1306,34 +1481,18 @@ async def on_message(message):
     texto = normalizar(message.content)
     ahora = time.time()
     ultimo = cooldown_respuestas.get(message.channel.id, 0)
+    dirigido_a_soap = bot.user in message.mentions or es_mensaje_para_soap(message)
 
-    # Soap no debe responder a cada mensaje.
-    if ahora - ultimo < 12:
+    # Mantiene el chat natural sin frenar una conversación dirigida a Soap.
+    if not dirigido_a_soap and ahora - ultimo < 12:
         return
 
-    # Preguntas sobre sus gustos, incluso si no mencionan su nombre.
-    respuesta_gusto = responder_gustos(texto)
-    if respuesta_gusto and (
-        "soap" in texto
-        or "mactavish" in texto
-        or "tu " in texto
-        or "te gusta" in texto
-        or "favorito" in texto
-        or "prefieres" in texto
-        or "opinas" in texto
-    ):
-        if random.random() < 0.85:
-            await message.channel.send(respuesta_gusto)
-            cooldown_respuestas[message.channel.id] = ahora
-            return
-
     # Responde si lo llaman directamente.
-    if bot.user in message.mentions or es_mensaje_para_soap(texto):
-        respuesta = detectar_tema(texto)
-
-        if respuesta is None:
-            respuesta = elegir(COMENTARIOS + BROMAS + GUSTOS)
-
+    if dirigido_a_soap:
+        clave = (message.channel.id, message.author.id)
+        tema_previo = obtener_contexto_conversacion(clave)
+        respuesta, tema = responder_conversacion(texto, tema_previo)
+        guardar_contexto_conversacion(clave, tema)
         await message.channel.send(respuesta)
         cooldown_respuestas[message.channel.id] = ahora
         return
