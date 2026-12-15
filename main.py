@@ -41,7 +41,7 @@ bot = commands.Bot(command_prefix="!", intents=intents)
 bot.remove_command("help")
 
 DIRECTORIO_REACCIONES = Path(__file__).parent / "assets" / "reacciones"
-DIRECTORIO_GIFS_ROL = Path(__file__).parent / "assets" / "rol"
+DIRECTORIO_ASSETS_ROL = Path(__file__).parent / "assets" / "rol"
 
 # Canal donde Soap haya visto actividad humana reciente.
 ultimo_canal_activo = {}
@@ -734,10 +734,10 @@ async def enviar_accion_rol(ctx, objetivo, texto, archivo, titulo):
     if not await confirmar_accion_rol(ctx, objetivo):
         return
 
-    ruta = DIRECTORIO_GIFS_ROL / archivo
+    ruta = DIRECTORIO_ASSETS_ROL / archivo
     if not ruta.is_file():
-        logger.error("No se encontró el GIF de roleplay: %s", ruta)
-        await ctx.send("No encuentro la animación de esta acción; no la publicaré sin ella.")
+        logger.error("No se encontró el recurso visual de roleplay: %s", ruta)
+        await ctx.send("No encuentro la imagen de esta acción; no la publicaré sin ella.")
         return
 
     embed = discord.Embed(
@@ -785,7 +785,7 @@ async def prenar(ctx, objetivo: discord.Member):
         objetivo,
         f"{ctx.author.display_name} le deja a {objetivo.display_name} una "
         "sorpresa de nueve meses en esta broma absurda del server 🍼",
-        "pregnancy_test.gif",
+        "pregnancy_test.jpeg",
         "🍼 Plot twist de nueve meses"
     )
 
