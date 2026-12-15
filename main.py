@@ -773,7 +773,7 @@ async def kill(ctx, objetivo: discord.Member):
         objetivo,
         f"{ctx.author.display_name} vence a {objetivo.display_name} en un duelo "
         "de anime completamente ficticio. Sin daño real, solo efectos dramáticos ⚔️",
-        "fight.gif",
+        "fight.jpeg",
         "⚔️ Duelo de anime"
     )
 
