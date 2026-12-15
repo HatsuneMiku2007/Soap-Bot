@@ -761,7 +761,7 @@ async def kiss(ctx, objetivo: discord.Member):
         objetivo,
         f"{ctx.author.display_name} le da un beso pequeño en la mejilla a "
         f"{objetivo.display_name}. Roleplay de broma, con permiso 💛",
-        "kiss.gif",
+        "kiss.webp",
         "💋 Beso de anime"
     )
 
