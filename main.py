@@ -4,6 +4,7 @@ import asyncio
 import threading
 import logging
 import time
+import unicodedata
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -47,6 +48,7 @@ ultimo_mensaje_por_canal = {}
 # Evita respuestas excesivas.
 cooldown_respuestas = {}
 cooldown_miku = {}
+inicio_bot = time.time()
 
 # =========================================================
 # SERVIDOR HTTP PARA RENDER
@@ -159,27 +161,36 @@ ARMAS = [
 ]
 
 CONSEJOS_WARZONE = [
-    "Consejo: mira el círculo antes de lootear. El mejor botín no sirve de nada si la zona te obliga a cruzar campo abierto.",
-    "Consejo: no revivas a un compañero por impulso si el equipo enemigo sigue apuntando al mismo lugar. Busca cobertura.",
-    "Consejo: comunica la posición enemiga y la dirección. Decir «está ahí» no ayuda mucho si nadie sabe dónde es ahí.",
-    "Consejo: evita correr por zonas abiertas sin necesidad. Usa cobertura y planifica tu siguiente movimiento.",
-    "Consejo: no dispares a todo lo que se mueve si eso revela tu posición y no puedes terminar el enfrentamiento.",
-    "Consejo: aprende cuándo retirarte. Sobrevivir para reagruparte también es jugar bien.",
-    "Consejo: vigila el dinero del equipo y acuerden qué comprar. La coordinación suele valer más que comprar al azar.",
-    "Consejo: no te quedes mirando el mapa demasiado tiempo en un lugar expuesto. Comprueba la zona y muévete.",
-    "Consejo: si te eliminan siempre en el mismo tipo de situación, revisa qué información te faltaba antes del combate.",
-    "Consejo: escucha el audio del juego y ajusta la mezcla para distinguir pasos, disparos y señales importantes.",
-    "Consejo: recarga en cobertura, no en mitad de un pasillo porque te entró la ansiedad.",
-    "Consejo: si tu compañero inicia un combate, comunícate con él antes de entrar por otra dirección sin avisar.",
-    "Consejo: usa el terreno a tu favor. La altura y la cobertura pueden decidir un combate.",
-    "Consejo: revisa tu equipamiento entre partidas y cambia lo que realmente te esté perjudicando.",
-    "Consejo: no persigas a un enemigo sin pensar. Puede estar llevándote hacia sus compañeros.",
-    "Consejo: marca objetivos y comparte recursos. Un equipo organizado tiene más opciones que cuatro jugadores aislados.",
-    "Consejo: si estás perdiendo muchos duelos, prueba a reducir la exposición y mejorar la colocación antes de culpar al arma.",
-    "Consejo: presta atención al tiempo de rotación. Llegar antes a una buena posición puede evitar peleas innecesarias.",
-    "Consejo: no hace falta ganar todos los enfrentamientos. A veces la mejor decisión es reposicionarse.",
-    "Consejo: juega unas partidas centrándote en una sola habilidad, como el movimiento, la puntería o la lectura del círculo."
+    ("rotaciones", "Rotaciones: antes de salir, marca en el mapa el destino y una cobertura intermedia. Si el círculo te obliga a cruzar una zona abierta, rodea por el borde y evita quedar entre el gas y otro equipo."),
+    ("rotaciones", "Rotaciones: al cerrar el círculo, prioriza llegar con tiempo a una posición defendible, no al centro exacto. Entra por una ruta con cobertura y guarda una salida por si otro equipo ocupa la posición."),
+    ("rotaciones", "Rotaciones: mira el mapa tras cada combate y cada compra. Si el próximo cierre queda lejos, muévete antes de lootear; fija un límite de tiempo para no perder la rotación por una caja."),
+    ("duelos", "Duelos: pelea desde cobertura que puedas abandonar. Asómate lo justo para disparar y cambia de ángulo después de que el rival te devuelva el fuego; repetir el mismo asomo facilita que te precisen."),
+    ("duelos", "Duelos: si rompes placas pero no consigues derribo, no persigas automáticamente. Recarga, comunica el daño y espera a que tu equipo pueda cruzar ángulos contigo."),
+    ("duelos", "Duelos: entra de uno en uno solo si tienes ventaja clara. Si tu escuadra está junta, acuerden un objetivo y disparen al mismo rival para convertir daño repartido en un derribo rápido."),
+    ("escuadra", "Escuadra: usa llamadas de cuatro datos: ubicación, cantidad de rivales, cobertura y acción («dos en techo, detrás del muro; estoy rotando»). Evita llamadas vagas como «ahí» o hablar encima de quien está peleando."),
+    ("escuadra", "Escuadra: después de un derribo, decide en voz alta entre presionar, asegurar la zona o replegarse. No todos deben correr a rematar si eso deja al equipo expuesto a un tercero."),
+    ("escuadra", "Escuadra: si un compañero cae, primero corta la línea de tiro o fuerza al rival a cubrirse; luego revive. Designen a alguien para vigilar mientras otro revive, en vez de amontonarse."),
+    ("economia", "Economía: acuerden una compra prioritaria antes de gastar. Mantengan dinero para una recompra o para levantar a un compañero; no compren placas o equipo individual si deja al equipo sin la compra acordada."),
+    ("economia", "Economía: tras completar un contrato, comparen el dinero con el precio de la compra disponible en esa partida y asignen quién va a la estación. Así evitan llegar por separado o comprar duplicados."),
+    ("equipamiento", "Equipamiento: evalúa el arma en el campo de tiro o en una partida privada, no solo por el daño máximo. Prueba el retroceso a la distancia que realmente pierdes duelos y cambia un accesorio cada vez para saber qué mejoró."),
+    ("equipamiento", "Equipamiento: prepara un arma para tu distancia habitual y una secundaria que cubra su punto débil. Revisa la descripción y el campo de tiro después de cada actualización: alcance, retroceso y accesorios cambian."),
+    ("audio", "Audio: prueba la mezcla con el volumen de efectos estable y reduce música/voz si tapa señales importantes. Hazlo en una partida tranquila antes de subir el volumen general; el audio y las opciones disponibles dependen del título."),
+    ("practica", "Práctica: juega tres partidas centrándote solo en apuntar antes de asomarte. Después revisa una muerte y anota si falló la puntería, la cobertura o la información; cambia una sola cosa en la siguiente partida."),
+    ("practica", "Práctica: en el campo de tiro, sigue un recorrido de objetivos a tu distancia típica y mide cuántos aciertas sin vaciar el cargador. Repite con una configuración distinta para comparar control real, no sensaciones."),
+    ("resurgimiento", "Resurgimiento: si el temporizador del equipo está a punto de terminar, evita iniciar un duelo largo. Juega cobertura y conserva distancia de tus compañeros para no caer todos juntos; las reglas exactas varían según el modo y la temporada."),
+    ("resurgimiento", "Resurgimiento: tras reaparecer, reúne información antes de aterrizar sobre un rival marcado. Comprueba mapa, compañeros y equipo cercano; caer solo sobre una escuadra suele convertir la reaparición en otra eliminación.")
 ]
+
+TEMAS_CONSEJO = {
+    "rotacion": "rotaciones", "rotaciones": "rotaciones", "circulo": "rotaciones",
+    "duelo": "duelos", "duelos": "duelos", "combate": "duelos",
+    "escuadra": "escuadra", "equipo": "escuadra", "comunicacion": "escuadra",
+    "economia": "economia", "dinero": "economia", "compra": "economia",
+    "equipamiento": "equipamiento", "clase": "equipamiento", "arma": "equipamiento",
+    "audio": "audio", "sonido": "audio",
+    "practica": "practica", "entrenamiento": "practica",
+    "resurgimiento": "resurgimiento", "resurgence": "resurgimiento"
+}
 
 DATOS_COD = [
     "Dato CoD: la franquicia alterna entre distintos estudios, como Infinity Ward, Treyarch y Sledgehammer Games.",
@@ -196,8 +207,99 @@ DATOS_COD = [
     "Dato CoD: las misiones de campaña pueden combinar objetivos de combate, infiltración, defensa y sigilo.",
     "Dato CoD: las rachas de bajas y las rachas de puntos no son exactamente el mismo sistema.",
     "Dato CoD: el diseño de sonido puede ayudarte a reconocer recargas, disparos y movimientos cercanos.",
-    "Dato CoD: no todas las armas que aparecen en campaña están disponibles de la misma forma en cada modo."
+    "Dato CoD: no todas las armas que aparecen en campaña están disponibles de la misma forma en cada modo.",
+    "Dato útil: el tiempo para abatir depende de cadencia, impactos, distancia, zonas de daño y versión del juego; comparar solo el daño por bala puede llevar a una clase peor.",
+    "Dato útil: velocidad al apuntar y tiempo de salida del sprint son estadísticas distintas. Decide cuál te hace perder duelos y ajusta la clase para ese problema.",
+    "Dato útil: en enfrentamientos de escuadra, el tamaño del cargador y el tiempo de recarga importan tanto como el daño; prueba si puedes terminar un duelo antes de quedar expuesto recargando.",
+    "Dato útil: velocidad de bala y caída del proyectil afectan los disparos a distancia en los títulos que las simulan; verifica el arma en el campo de tiro a la distancia que juegas.",
+    "Dato útil: una guía de clase sin fecha puede describir otra integración de Warzone. Comprueba el juego, la temporada y la fecha del parche antes de copiarla."
 ]
+
+PREGUNTAS_QUIZ = {
+    "facil": {
+        "campana": [
+            ("En Call of Duty 4: Modern Warfare, ¿qué misión se recuerda por la frase «All Ghillied Up»?", ["Una infiltración de Price y MacMillan en Prípiat", "El asalto al palacio de Al-Asad", "La defensa del puente en Estados Unidos", "La extracción de Soap en Siberia"], "A", "La misión sigue a Price y al capitán MacMillan durante una infiltración en Prípiat."),
+            ("¿Quién es el protagonista jugable de la campaña de Black Ops (2010)?", ["Alex Mason", "Frank Woods", "Jason Hudson", "Viktor Reznov"], "A", "La campaña gira alrededor del agente Alex Mason y sus recuerdos."),
+            ("¿Qué organización dirige el general Shepherd en Modern Warfare 2 (2009)?", ["Task Force 141", "Los Rangers", "La CIA", "Task Force 1"], "A", "Shepherd manda la Task Force 141 en la continuidad original de Modern Warfare 2."),
+            ("En la campaña de Black Ops II, ¿quién lidera Cordis Die?", ["Raul Menendez", "David Mason", "Frank Woods", "Jonathan Irons"], "A", "Raul Menendez es el líder de Cordis Die y el antagonista principal."),
+            ("¿Quién acompaña al joven Price en la misión «All Ghillied Up»?", ["Capitán MacMillan", "Soap MacTavish", "Gaz", "Nikolai"], "A", "El capitán MacMillan guía a Price durante la infiltración.")
+        ],
+        "multi": [
+            ("En el modo clásico Buscar y Destruir, ¿qué ocurre normalmente al ser eliminado?", ["No reapareces durante esa ronda", "Reapareces en la base", "Reapareces tras 10 segundos", "Cambias automáticamente de equipo"], "A", "En las reglas clásicas, no hay reaparición durante la ronda; el equipo debe completar el objetivo o eliminar al rival."),
+            ("En Dominio, ¿qué aporta mantener más banderas que el equipo rival?", ["Puntuación periódica para el equipo", "Más salud individual", "Un UAV automático permanente", "Munición ilimitada"], "A", "El control de objetivos genera puntuación; capturar y sostener es el propósito del modo."),
+            ("En una partida por equipos, ¿qué información hace más útil un aviso de enemigo?", ["Ubicación y dirección, además de cuántos viste", "Solo decir «ahí»", "El nombre de tu arma", "Cuánto tiempo llevas jugando"], "A", "La ubicación, dirección y cantidad permiten que el equipo actúe sobre la llamada."),
+            ("¿Qué ocurre con la racha de bajas al morir en la mayoría de los modos clásicos?", ["Se reinicia", "Se conserva para la siguiente vida", "Se transfiere al compañero", "Se convierte en puntos de objetivo"], "A", "En reglas tradicionales las bajas consecutivas terminan al morir, aunque algunos modos o rachas tengan reglas distintas."),
+            ("¿Cuál es una ventaja real de controlar un punto de objetivo junto con el equipo?", ["Fuerza al rival a responder y puede generar puntuación", "Desbloquea todas las armas de inmediato", "Reduce el retroceso de todos", "Evita recibir daño"], "A", "Jugar el objetivo crea presión y puntuación, pero no concede ventajas mágicas de combate.")
+        ],
+        "warzone": [
+            ("¿Qué es el Gulag en las versiones de Warzone que lo incluyen?", ["Una oportunidad de volver al combate al ganar un duelo", "Una estación para comprar armas", "Una zona segura permanente", "Un modo de Zombies"], "A", "En las versiones con Gulag, ganar el enfrentamiento puede devolver al jugador a la partida."),
+            ("¿Para qué sirve una Buy Station/estación de suministros?", ["Comprar recursos o equipo con dinero de partida", "Cambiar el mapa", "Elegir el siguiente círculo", "Reanimar a todo el servidor"], "A", "Permite gastar el dinero de partida en artículos disponibles; el inventario cambia según el modo y la temporada."),
+            ("¿Qué suele indicar el círculo de gas?", ["El área jugable se reduce con el tiempo", "La ubicación exacta de todos los rivales", "Dónde aparecerá el Gulag", "Qué arma es la más potente"], "A", "El gas limita el área segura y obliga a rotar."),
+            ("En Resurgence, ¿qué condición suele permitir que un compañero reaparezca?", ["Que al menos un compañero siga vivo hasta terminar el temporizador", "Que el equipo tenga una racha de bajas", "Que se capture una bandera", "Que todos ganen el Gulag"], "A", "Resurgence usa reapariciones ligadas a la supervivencia de compañeros y a un temporizador; reglas concretas pueden variar."),
+            ("¿Qué ventaja ofrece completar un contrato durante una partida?", ["Una recompensa del modo, como dinero o información", "Una victoria automática", "Un arma con estadísticas permanentes", "Eliminar el gas"], "A", "Los contratos recompensan objetivos de partida; la recompensa y los tipos disponibles dependen de la versión.")
+        ]
+    },
+    "media": {
+        "campana": [
+            ("En Black Ops (2010), ¿qué revela la pregunta «The numbers, Mason»?", ["La importancia del condicionamiento y los recuerdos de Mason", "Que Mason dirige Cordis Die", "Que Woods es un agente soviético", "Que Reznov trabaja para la CIA"], "A", "La frase se relaciona con el interrogatorio y el condicionamiento de Mason, núcleo de la narración."),
+            ("¿Qué decisión narrativa distingue a Black Ops II de muchas campañas anteriores?", ["Varias decisiones del jugador pueden cambiar personajes y desenlaces", "Toda la campaña transcurre en una sola misión", "No tiene protagonista", "Solo se juega en cooperativo"], "A", "Black Ops II incluye elecciones y misiones de Strike Force que pueden influir en resultados."),
+            ("¿Quién es el antagonista principal de la campaña original de Modern Warfare 2?", ["General Shepherd", "Imran Zakhaev", "Vladimir Makarov", "Raul Menendez"], "A", "Shepherd traiciona a la Task Force 141 en la continuidad de 2009."),
+            ("En Call of Duty 4, ¿qué papel cumple el capitán Price en «All Ghillied Up»?", ["Es el francotirador joven acompañado por MacMillan", "Dirige a los Rangers en Washington", "Comanda a los Marines en la campaña de Black Ops", "Persigue a Menendez en 2025"], "A", "La misión muestra una operación anterior de Price junto a MacMillan."),
+            ("En la campaña de Black Ops II, ¿en qué dos periodos se desarrolla principalmente la historia?", ["1986–1989 y 2025", "1944 y 1961", "2003 y 2009", "2019 y 2022"], "A", "La historia alterna entre eventos de los años 80 y el conflicto futurista de 2025.")
+        ],
+        "multi": [
+            ("En modos con rachas de puntos, ¿qué suele ayudar a progresar además de eliminar rivales?", ["Completar objetivos del modo", "Cambiar de operador", "Abrir el menú", "Recargar sin disparar"], "A", "Los sistemas de scorestreak pueden recompensar objetivos y apoyo además de bajas; la regla exacta depende del juego."),
+            ("En Buscar y Destruir, ¿por qué es arriesgado que todo el equipo ataque por la misma ruta?", ["El rival puede concentrar defensa y obtener eliminaciones múltiples", "Hace que la bomba desaparezca", "Aumenta el tiempo de ronda", "Desactiva el minimapa"], "A", "Variar rutas y coordinar utilidad reduce la previsibilidad y evita regalar un único ángulo."),
+            ("¿Qué describe mejor el control de retroceso en un arma automática?", ["Compensar el patrón mientras se mantiene el objetivo", "Aumentar la velocidad de recarga", "Cambiar el daño por disparo", "Hacer que el arma no tenga dispersión"], "A", "El control busca mantener los impactos sobre el objetivo; la curva depende del arma y del título."),
+            ("¿Por qué conviene revisar el killcam o una repetición tras perder un duelo?", ["Permite distinguir mala posición, exposición o puntería", "Cambia el equilibrio del arma", "Devuelve munición", "Revela siempre al equipo completo"], "A", "Revisar el enfrentamiento ayuda a identificar una causa concreta en vez de cambiar accesorios al azar."),
+            ("En mapas con tres rutas principales, ¿qué ventaja táctica suele ofrecer el diseño de tres carriles?", ["Leer y disputar rutas previsibles con conexiones entre ellas", "Impedir que los jugadores roten", "Eliminar los flancos", "Garantizar que todos los duelos sean iguales"], "A", "El diseño de tres carriles crea rutas y conexiones legibles, aunque cada mapa varíe.")
+        ],
+        "warzone": [
+            ("¿Qué cambió con la integración de Black Ops Cold War en el Warzone original?", ["Se incorporaron armas y operadores de Cold War al ecosistema de Warzone", "Se eliminó el modo Battle Royale", "Se reemplazó el cliente de Modern Warfare por completo", "Se unificaron las campañas"], "A", "La integración conectó contenido de Cold War con Warzone, incluyendo armas y operadores, con ajustes de equilibrio."),
+            ("¿Qué permitía la progresión cruzada del Warzone original entre títulos compatibles?", ["Compartir progreso vinculado a la cuenta Activision", "Transferir archivos de guardado de campaña sin conexión", "Conservar todos los objetos en cualquier juego futuro", "Compartir partidas guardadas de consola"], "A", "La progresión cruzada de los títulos integrados se vinculaba a la cuenta Activision; no implica que todo contenido pase a cualquier juego posterior."),
+            ("¿Qué hacía diferente a Resurgence frente al Battle Royale tradicional?", ["Permitía reapariciones bajo condiciones del modo", "No tenía zona de peligro", "Solo se podía jugar en solitario", "No había escuadras"], "A", "Resurgence se basa en reapariciones condicionadas, lo que cambia el ritmo y el valor de mantenerse cerca del equipo."),
+            ("¿Por qué una clase de Warzone de una temporada antigua puede dejar de funcionar igual?", ["Actualizaciones alteran balance, accesorios o integración de armas", "El mapa siempre elimina el retroceso", "Las partidas borran el nivel del arma", "El Gulag cambia el daño de todas las armas"], "A", "Parcheos y cambios de integración pueden alterar estadísticas y disponibilidad; conviene comprobar fecha y versión de una guía."),
+            ("¿Qué objetivo tenía el evento que llevó a Verdansk '84 en el Warzone original?", ["Mostrar una versión de Verdansk ambientada en 1984 tras el evento de la bomba", "Incorporar Urzikstan como mapa de Zombies", "Reiniciar el progreso de Modern Warfare", "Convertir el mapa en una campaña cooperativa"], "A", "La actualización de Verdansk '84 siguió el evento nuclear de la temporada y trasladó el mapa a una versión de 1984.")
+        ]
+    },
+    "dificil": {
+        "campana": [
+            ("En Black Ops II, ¿qué factor puede cambiar el desenlace de la historia?", ["Decisiones, supervivencia de personajes y misiones opcionales", "El nivel de dificultad únicamente", "El arma elegida en la primera misión", "El orden de selección de operadores"], "A", "Elecciones y resultados de Strike Force influyen en quién sobrevive y en el desenlace."),
+            ("En Call of Duty 4, ¿qué ciudad aparece como escenario de la operación de «All Ghillied Up»?", ["Prípiat", "Stalingrado", "Verdansk", "Al Mazrah"], "A", "La infiltración ocurre en Prípiat, cerca de Chernóbil."),
+            ("En la historia de Black Ops (2010), ¿quién interroga a Alex Mason?", ["Jason Hudson", "Frank Woods", "Viktor Reznov", "Joseph Bowman"], "A", "Hudson dirige el interrogatorio mientras Mason reconstruye recuerdos y códigos."),
+            ("¿Qué acción de Shepherd provoca la ruptura definitiva con la Task Force 141 en Modern Warfare 2 (2009)?", ["Traiciona a Ghost y Roach tras recuperar el DSM", "Entrega a Makarov a Price", "Deserta a la CIA", "Destruye la estación espacial"], "A", "Shepherd mata a Ghost y Roach después de que recuperan el DSM en «Loose Ends»."),
+            ("En Black Ops II, ¿quién es el padre de David Mason?", ["Alex Mason", "Frank Woods", "Jason Hudson", "Raul Menendez"], "A", "David «Section» Mason es hijo de Alex Mason.")
+        ],
+        "multi": [
+            ("¿Qué consecuencia táctica tiene reaparecer cerca de un punto disputado en Dominio?", ["Los patrones de aparición pueden cambiar con control y posiciones; mantener juntos a los rivales puede alterar dónde reaparecen", "Apareces siempre detrás del rival", "El punto deja de puntuar", "Las bajas no cuentan"], "A", "Los sistemas de aparición consideran estados y ubicaciones; evitar agruparse con rivales ayuda a no ceder apariciones peligrosas."),
+            ("En Buscar y Destruir, ¿por qué una ventaja numérica no siempre significa que debas perseguir?", ["El equipo con ventaja puede jugar el tiempo y obligar al rival a exponerse", "La bomba explota al instante", "La ronda se reinicia al conseguir una baja", "Perseguir resta puntos"], "A", "Con ventaja, proteger líneas y objetivo puede ser más seguro que regalar duelos aislados."),
+            ("¿Qué permite evaluar mejor una prueba de arma controlada en el campo de tiro?", ["Comparar retroceso y tiempo para abatir a distintas distancias con el mismo blanco y condiciones", "Conocer el meta de todas las partidas", "Predecir el siguiente parche", "Medir la conexión de todos los jugadores"], "A", "Una comparación repetible a distancias definidas permite medir cambios concretos; no sustituye al contexto de partida."),
+            ("¿Por qué cambiar varios accesorios a la vez dificulta optimizar un arma?", ["No puedes atribuir la mejora o empeoramiento a un cambio concreto", "El juego bloquea la clase", "Los accesorios se anulan siempre", "El daño se vuelve aleatorio"], "A", "Cambiar una variable por vez permite identificar qué ajuste impactó el control, movilidad o alcance."),
+            ("¿Qué es una «trade» en un enfrentamiento de equipo?", ["Eliminar rápidamente al rival que acaba de derribar a un compañero", "Cambiar un arma por dinero", "Intercambiar puntos de objetivo", "Cancelar una racha"], "A", "Una trade convierte una baja aliada en una respuesta inmediata, reduciendo la ventaja numérica del rival.")
+        ],
+        "warzone": [
+            ("¿Qué títulos se integraron con el Warzone original antes de su cierre?", ["Modern Warfare (2019), Black Ops Cold War y Vanguard", "Modern Warfare II (2009), Ghosts y WWII", "Black Ops II, Infinite Warfare y Advanced Warfare", "Modern Warfare III (2011), WWII y Black Ops 4"], "A", "El Warzone original integró contenido de Modern Warfare (2019), Black Ops Cold War y Vanguard."),
+            ("¿Qué advertencia es correcta al comparar progresión del Warzone original con una versión posterior?", ["La progresión y el inventario no garantizan transferencia entre ecosistemas distintos", "Todo objeto comprado se transfiere siempre", "La cuenta Activision comparte el rango con cualquier juego", "El progreso de campaña se convierte en XP de Warzone"], "A", "La progresión cruzada funcionaba dentro de los títulos integrados compatibles; no prometía conservar objetos en ecosistemas posteriores."),
+            ("En Resurgence, ¿qué efecto tiene que todo el equipo caiga a la vez?", ["Se pierde la condición para que los compañeros reaparezcan y puede terminar la partida", "El temporizador se reinicia para todos", "El equipo obtiene una compra gratuita", "El círculo deja de cerrarse"], "A", "La supervivencia de al menos un compañero suele ser clave para permitir reapariciones mientras el temporizador está activo."),
+            ("¿Por qué conviene identificar qué versión de Warzone cubre una guía antes de copiar una clase?", ["Mapas, armas disponibles, accesorios y balance cambian entre integraciones y temporadas", "El nombre del creador cambia el daño", "Las clases solo funcionan en solitario", "El nivel del jugador determina la precisión"], "A", "Una recomendación puede pertenecer a otro balance o conjunto de armas y no ser reproducible en la versión actual."),
+            ("En el Warzone original, ¿qué relación tuvo Verdansk '84 con la historia de temporada?", ["Fue una versión del mapa presentada tras el evento nuclear y ambientada en 1984", "Fue el mapa de lanzamiento de Black Ops II", "Sustituyó al Gulag por Zombies", "Fue una misión de campaña de Vanguard"], "A", "El evento de la bomba dio paso a la versión de Verdansk ambientada en 1984.")
+        ]
+    }
+}
+
+QUIZ_CATEGORIAS = {
+    "campana": "Campaña",
+    "multi": "Multijugador",
+    "warzone": "Warzone"
+}
+QUIZ_DIFICULTADES = {
+    "facil": "Fácil",
+    "media": "Media",
+    "dificil": "Difícil"
+}
+TIEMPO_LIMITE_QUIZ = 600
+PREGUNTAS_POR_QUIZ = 5
+quizzes_activos = {}
 
 PREGUNTAS_SOAP = [
     "Pregunta táctica: ¿cuál es tu Call of Duty favorito y por qué?",
@@ -219,6 +321,31 @@ PREGUNTAS_SOAP = [
 
 def normalizar(texto):
     return texto.lower().strip()
+
+
+def normalizar_quiz(texto):
+    sin_acentos = unicodedata.normalize("NFD", texto.casefold())
+    return "".join(caracter for caracter in sin_acentos if unicodedata.category(caracter) != "Mn").strip()
+
+
+def resolver_respuesta_quiz(respuesta, opciones):
+    respuesta = normalizar_quiz(respuesta)
+    letra_texto = respuesta.rstrip(").").strip().upper()
+    if letra_texto and letra_texto in "ABCD":
+        return letra_texto
+
+    opcion_texto = respuesta
+    if len(respuesta) > 2 and respuesta[0] in "abcd" and respuesta[1:3] in (") ", ". "):
+        opcion_texto = respuesta[2:].strip()
+
+    return next(
+        (
+            candidata
+            for candidata, opcion in zip("ABCD", opciones)
+            if normalizar_quiz(opcion) == opcion_texto
+        ),
+        None
+    )
 
 
 def elegir(lista):
@@ -333,6 +460,10 @@ REACCIONES_COMANDOS = {
     "warzone": "🎮",
     "kesto": "🎥",
     "novedades": "🛰️",
+    "quiz": "🎮",
+    "practica": "🎯",
+    "llamada": "📢",
+    "estado": "📡",
     "limpiar": "🧹",
     "kick": "👢",
     "ban": "🔨"
@@ -412,9 +543,12 @@ async def ayuda(ctx):
         name="Call of Duty",
         value=(
             "`!consejo` — Consejo aleatorio de Warzone\n"
-            "`!consejos` — Más consejos\n"
+            "`!consejo duelos` — Consejo de un tema concreto\n"
+            "`!consejos [tema]` — Hasta tres consejos del mismo tema\n"
             "`!dato` — Curiosidad de CoD\n"
             "`!arma` — Consejo sobre armas\n"
+            "`!quiz [categoría] [dificultad]` — Quiz de campaña, multi o Warzone\n"
+            "`!practica` — Rutina corta para mejorar\n"
             "`!warzone` — Enlace de Warzone\n"
             "`!cod` — Enlace a las novedades oficiales\n"
             "`!novedades` — Últimas noticias disponibles\n"
@@ -428,7 +562,9 @@ async def ayuda(ctx):
             "`!hola` — Saludo\n"
             "`!limpiar 10` — Borra mensajes (moderadores)\n"
             "`!kick @usuario motivo` — Expulsa (moderadores)\n"
-            "`!ban @usuario motivo` — Banea (moderadores)"
+            "`!ban @usuario motivo` — Banea (moderadores)\n"
+            "`!llamada` — Plantilla de comunicación para la escuadra\n"
+            "`!estado` — Latencia y tiempo activa Soap"
         ),
         inline=False
     )
@@ -467,16 +603,273 @@ async def opinion_141(ctx):
 
 
 @bot.command(name="consejo")
-async def consejo(ctx):
-    await ctx.send(elegir(CONSEJOS_WARZONE))
+async def consejo(ctx, *, tema=None):
+    if not tema:
+        _, texto = elegir(CONSEJOS_WARZONE)
+        await ctx.send(f"🎯 **Informe táctico:** {texto}\n\nUsa `!consejo rotaciones`, `duelos`, `escuadra`, `economia`, `equipamiento`, `audio`, `practica` o `resurgimiento` para elegir tema.")
+        return
+
+    tema_normalizado = normalizar_quiz(tema)
+    tema_encontrado = next(
+        (clave for alias, clave in TEMAS_CONSEJO.items() if alias in tema_normalizado),
+        None
+    )
+    consejos_tema = [texto for categoria, texto in CONSEJOS_WARZONE if categoria == tema_encontrado]
+
+    if not consejos_tema:
+        await ctx.send("No reconozco ese tema. Prueba `rotaciones`, `duelos`, `escuadra`, `economia`, `equipamiento`, `audio`, `practica` o `resurgimiento`.")
+        return
+
+    await ctx.send(f"🎯 **Consejo de {tema_encontrado}:** {elegir(consejos_tema)}")
 
 
 @bot.command(name="consejos")
-async def consejos(ctx):
-    seleccion = random.sample(CONSEJOS_WARZONE, k=3)
-    await ctx.send("🫡 **Tres consejos de Soap:**\n\n" + "\n\n".join(
-        f"• {c}" for c in seleccion
-    ))
+async def consejos(ctx, *, tema=None):
+    if tema:
+        tema_normalizado = normalizar_quiz(tema)
+        tema_encontrado = next(
+            (clave for alias, clave in TEMAS_CONSEJO.items() if alias in tema_normalizado),
+            None
+        )
+        opciones = [texto for categoria, texto in CONSEJOS_WARZONE if categoria == tema_encontrado]
+        if not opciones:
+            await ctx.send("No reconozco ese tema. Usa `!consejo` para ver las categorías.")
+            return
+        seleccion = random.sample(opciones, k=min(3, len(opciones)))
+        titulo = f"**Consejos de {tema_encontrado}:**"
+    else:
+        seleccion = [texto for _, texto in random.sample(CONSEJOS_WARZONE, k=3)]
+        titulo = "**Tres consejos de Soap:**"
+    await ctx.send(titulo + "\n\n" + "\n\n".join(f"• {texto}" for texto in seleccion))
+
+
+@bot.command(name="llamada")
+async def llamada(ctx):
+    await ctx.send(
+        "**Plantilla de llamada táctica:**\n"
+        "`[cantidad] + [ubicación/dirección] + [cobertura] + [acción]`\n"
+        "Ejemplo: «Dos en el techo al norte, detrás de la antena; voy a rodear "
+        "por el edificio. No crucen todavía».\n"
+        "Actualiza la llamada cuando el rival se mueva o cambie la situación."
+    )
+
+
+@bot.command(name="estado")
+async def estado(ctx):
+    segundos = max(0, int(time.time() - inicio_bot))
+    horas, resto = divmod(segundos, 3600)
+    minutos, segundos = divmod(resto, 60)
+    embed = discord.Embed(
+        title="📡 Estado de Soap",
+        color=discord.Color.dark_green()
+    )
+    embed.add_field(name="Conexión", value=f"{round(bot.latency * 1000)} ms", inline=True)
+    embed.add_field(name="Activo", value=f"{horas} h {minutos} min {segundos} s", inline=True)
+    embed.add_field(name="Servidor", value=ctx.guild.name if ctx.guild else "Mensaje directo", inline=True)
+    await ctx.send(embed=embed)
+
+
+def categoria_quiz(texto):
+    texto = normalizar_quiz(texto)
+    if any(alias in texto for alias in ("warzone", "wz")):
+        return "warzone"
+    if any(alias in texto for alias in ("campana", "historia", "singleplayer", "un jugador")):
+        return "campana"
+    if any(alias in texto for alias in ("multijugador", "multi", "mp")):
+        return "multi"
+    return None
+
+
+def dificultad_quiz(texto):
+    texto = normalizar_quiz(texto)
+    if any(alias in texto for alias in ("facil", "faciles", "easy")):
+        return "facil"
+    if any(alias in texto for alias in ("media", "medio", "normal", "intermedia", "intermedio")):
+        return "media"
+    if any(alias in texto for alias in ("dificil", "dificiles", "hard")):
+        return "dificil"
+    return None
+
+
+async def enviar_pregunta_quiz(canal, quiz):
+    numero = quiz["indice"] + 1
+    categoria, pregunta, opciones, _, _ = quiz["preguntas"][quiz["indice"]]
+    embed = discord.Embed(
+        title=f"🎮 Quiz CoD · {QUIZ_DIFICULTADES[quiz['dificultad']]}",
+        description=pregunta,
+        color=discord.Color.dark_green()
+    )
+    embed.add_field(
+        name=f"{QUIZ_CATEGORIAS[categoria]} · Pregunta {numero}/{PREGUNTAS_POR_QUIZ}",
+        value="\n".join(f"**{letra})** {texto}" for letra, texto in zip("ABCD", opciones)),
+        inline=False
+    )
+    embed.set_footer(text="Responde A, B, C o D (sin !), o escribe la opción completa.")
+    await canal.send(embed=embed)
+
+
+async def iniciar_quiz(canal, clave, dificultad, categoria=None):
+    categorias = [categoria] if categoria else list(QUIZ_CATEGORIAS)
+    pool = [
+        (nombre_categoria, *pregunta)
+        for nombre_categoria in categorias
+        for pregunta in PREGUNTAS_QUIZ[dificultad][nombre_categoria]
+    ]
+    preguntas = random.sample(pool, k=min(PREGUNTAS_POR_QUIZ, len(pool)))
+    quizzes_activos[clave] = {
+        "dificultad": dificultad,
+        "preguntas": preguntas,
+        "indice": 0,
+        "puntos": 0,
+        "actualizado": time.time()
+    }
+    await enviar_pregunta_quiz(canal, quizzes_activos[clave])
+
+
+async def procesar_mensaje_quiz(message):
+    clave = (message.channel.id, message.author.id)
+    quiz = quizzes_activos.get(clave)
+    if quiz is None:
+        return False
+
+    if time.time() - quiz["actualizado"] > TIEMPO_LIMITE_QUIZ:
+        quizzes_activos.pop(clave, None)
+        await message.channel.send(
+            f"{message.author.mention}, el quiz expiró por inactividad. "
+            "Inicia otro con `!quiz`."
+        )
+        return True
+
+    respuesta = normalizar_quiz(message.content)
+    if quiz["dificultad"] is None:
+        dificultad = dificultad_quiz(respuesta)
+        if dificultad is None:
+            return False
+        categoria = quiz["categoria"]
+        await iniciar_quiz(message.channel, clave, dificultad, categoria)
+        return True
+
+    _, _, opciones, correcta, explicacion = quiz["preguntas"][quiz["indice"]]
+    letra = resolver_respuesta_quiz(respuesta, opciones)
+    if letra is None or letra not in "ABCD":
+        return False
+
+    acierto = letra == correcta
+    try:
+        await message.add_reaction("✅" if acierto else "❌")
+    except (discord.Forbidden, discord.HTTPException) as error:
+        logger.warning("No pude reaccionar a la respuesta del quiz: %s", error)
+
+    if acierto:
+        quiz["puntos"] += 1
+        resultado = f"✅ Correcto. {explicacion}"
+    else:
+        texto_correcto = opciones[ord(correcta) - ord("A")]
+        resultado = f"❌ No esta vez: **{correcta}) {texto_correcto}**. {explicacion}"
+
+    quiz["indice"] += 1
+    quiz["actualizado"] = time.time()
+    if quiz["indice"] >= len(quiz["preguntas"]):
+        puntos = quiz["puntos"]
+        quizzes_activos.pop(clave, None)
+        cierre = (
+            "Dominio total del informe."
+            if puntos == len(quiz["preguntas"])
+            else "Buen trabajo; repasa los datos que fallaron."
+            if puntos >= 3
+            else "Toca volver a los archivos de la 141."
+        )
+        await message.channel.send(
+            f"{resultado}\n\n**Quiz terminado:** {message.author.mention} "
+            f"obtuvo **{puntos}/{len(quiz['preguntas'])}**. {cierre}"
+        )
+        return True
+
+    await message.channel.send(resultado)
+    await enviar_pregunta_quiz(message.channel, quiz)
+    return True
+
+
+@bot.command(name="quiz")
+async def quiz(ctx, *, opcion=None):
+    clave = (ctx.channel.id, ctx.author.id)
+    actual = quizzes_activos.get(clave)
+    texto = normalizar_quiz(opcion or "")
+
+    if texto in ("cancelar", "terminar"):
+        if quizzes_activos.pop(clave, None) is None:
+            await ctx.send("No tienes un quiz activo.")
+        else:
+            await ctx.send("Quiz cancelado. Cuando quieras, iniciamos otro.")
+        return
+
+    if actual and time.time() - actual["actualizado"] <= TIEMPO_LIMITE_QUIZ:
+        await ctx.send(
+            "Ya tienes un quiz en curso. Responde **A**, **B**, **C** o **D**, "
+            "o usa `!quiz cancelar`."
+        )
+        return
+    if actual:
+        quizzes_activos.pop(clave, None)
+
+    categoria = categoria_quiz(texto) if texto else None
+    dificultad = dificultad_quiz(texto) if texto else None
+    if texto and categoria is None and dificultad is None:
+        await ctx.send(
+            "Indica `campaña`, `multijugador` o `warzone`, y opcionalmente "
+            "`fácil`, `media` o `difícil`. Ejemplo: `!quiz warzone difícil`."
+        )
+        return
+
+    if categoria and dificultad:
+        await iniciar_quiz(ctx.channel, clave, dificultad, categoria)
+        return
+
+    quizzes_activos[clave] = {
+        "categoria": categoria,
+        "dificultad": None,
+        "actualizado": time.time()
+    }
+    if categoria:
+        await ctx.send(
+            f"Quiz de **{QUIZ_CATEGORIAS[categoria]}**. Elige la dificultad: "
+            "**fácil**, **media** o **difícil** (sin `!`)."
+        )
+    elif dificultad:
+        await iniciar_quiz(ctx.channel, clave, dificultad)
+    else:
+        await ctx.send(
+            "Iniciemos el informe: escribe **fácil**, **media** o **difícil**. "
+            "Puedes limitarlo con `!quiz campaña`, `!quiz multijugador` o "
+            "`!quiz warzone`; también puedes escribir, por ejemplo, "
+            "`!quiz warzone difícil`. Son cinco preguntas. Usa `!quiz cancelar` para salir."
+        )
+
+
+@bot.command(name="practica")
+async def practica(ctx):
+    embed = discord.Embed(
+        title="🎯 Rutina de práctica · 15 minutos",
+        description="Una rutina corta para medir progreso sin cambiar cinco ajustes a la vez.",
+        color=discord.Color.dark_green()
+    )
+    embed.add_field(
+        name="1. Calentamiento · 5 min",
+        value="En el campo de tiro o un modo de práctica, sigue objetivos en movimiento y dispara en ráfagas controladas. Mantén la sensibilidad actual.",
+        inline=False
+    )
+    embed.add_field(
+        name="2. Combate · 5 min",
+        value="Practica entrar y salir de cobertura, apuntar antes del asomo y cambiar de ángulo tras recibir fuego. No persigas un derribo sin cobertura.",
+        inline=False
+    )
+    embed.add_field(
+        name="3. Revisión · 5 min",
+        value="Revisa una muerte: ¿falló puntería, información o posición? Anota una causa y trabaja solo esa en la siguiente partida.",
+        inline=False
+    )
+    embed.set_footer(text="El campo de tiro y las opciones disponibles dependen del título.")
+    await ctx.send(embed=embed)
 
 
 @bot.command(name="dato")
@@ -509,24 +902,34 @@ async def warzone(ctx):
 # RECOMENDACIONES DE KESTO
 # =========================================================
 
-KESTO_URL = "https://www.youtube.com/results?search_query=Kesto+Warzone"
-
-VIDEOS_KESTO = [
-    "Te recomiendo buscar los análisis de armas y clases de Warzone de Kesto. Comprueba la fecha del vídeo: el meta cambia.",
-    "Misión de hoy: busca a Kesto probando clases de Warzone. No copies una configuración sin probarla tú mismo.",
-    "Si quieres ideas para tus equipamientos, revisa los vídeos de Kesto sobre armas y configuraciones. El parche actual importa.",
-    "¿Buscas consejos para mejorar en Warzone? Puedes explorar el contenido de Kesto y comparar sus recomendaciones con tu estilo.",
-    "Recomendación de Soap: un vídeo de Kesto sobre movimiento o posicionamiento puede darte ideas útiles para practicar.",
-    "Busca los vídeos recientes de Kesto sobre Warzone para evitar guías de armas que ya hayan cambiado."
-]
+KESTO_URL = "https://www.youtube.com/@kestocod"
+KESTO_VIDEO_URL = "https://youtu.be/l0NDYNYai_U"
 
 
 @bot.command(name="kesto")
 async def kesto(ctx):
-    await ctx.send(
-        "🎥 **Recomendación de Soap:** " + elegir(VIDEOS_KESTO)
-        + "\n🔎 " + KESTO_URL
+    embed = discord.Embed(
+        title="🎥 Kesto · Call of Duty y Warzone",
+        description=(
+            "Kesto es un creador de contenido de Call of Duty y Warzone. "
+            "Su canal reúne videos y gameplays de la saga."
+        ),
+        color=discord.Color.dark_green(),
+        url=KESTO_URL
     )
+    embed.add_field(
+        name="Video favorito de Soap · El primer Warzone",
+        value=(
+            "Una mirada a Warzone cuando salió: muestra cómo era el juego en "
+            "su lanzamiento. Es una recomendación para conocer sus inicios, "
+            "no una guía del meta actual.\n"
+            f"[Ver el video]({KESTO_VIDEO_URL})"
+        ),
+        inline=False
+    )
+    embed.add_field(name="Canal", value=f"[Abrir el canal de Kesto]({KESTO_URL})", inline=False)
+    embed.set_footer(text="Revisa la fecha de cualquier guía: el balance de Warzone cambia con las actualizaciones.")
+    await ctx.send(embed=embed)
 
 
 # =========================================================
@@ -719,7 +1122,7 @@ def elegir_respuesta_espontanea():
         (GUSTOS, 2),
         (PREGUNTAS_SOAP, 3),
         (DATOS_COD, 2),
-        (CONSEJOS_WARZONE, 3)
+        ([texto for _, texto in CONSEJOS_WARZONE], 3)
     ]
 
     lista = []
@@ -804,7 +1207,8 @@ def detectar_tema(texto):
         return elegir(BROMAS)
 
     if any(p in t for p in ["consejo", "como mejorar", "cómo mejorar", "warzone"]):
-        return elegir(CONSEJOS_WARZONE)
+        _, consejo_seleccionado = elegir(CONSEJOS_WARZONE)
+        return consejo_seleccionado
 
     if any(p in t for p in ["dato", "curiosidad", "sabias que", "sabías que"]):
         return elegir(DATOS_COD)
@@ -825,6 +1229,8 @@ async def on_message(message):
 
     if message.guild is None:
         await bot.process_commands(message)
+        if not message.author.bot:
+            await procesar_mensaje_quiz(message)
         return
 
     # Solo registra actividad humana para la charla espontánea.
@@ -846,6 +1252,10 @@ async def on_message(message):
 
     # Procesa comandos antes de respuestas automáticas.
     await bot.process_commands(message)
+    if await procesar_mensaje_quiz(message):
+        return
+    if message.content.startswith("!"):
+        return
 
     if message.author.id == OWNER_ID:
         pass
