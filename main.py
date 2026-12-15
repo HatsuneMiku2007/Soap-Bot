@@ -8,7 +8,6 @@ import unicodedata
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from datetime import datetime
 from email.utils import parsedate_to_datetime
 from html import unescape
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -43,7 +42,6 @@ DIRECTORIO_REACCIONES = Path(__file__).parent / "assets" / "reacciones"
 # Canal donde Soap haya visto actividad humana reciente.
 ultimo_canal_activo = {}
 ultimo_mensaje_espontaneo = {}
-ultimo_mensaje_por_canal = {}
 
 # Evita respuestas excesivas.
 cooldown_respuestas = {}
@@ -77,31 +75,31 @@ def iniciar_servidor_web():
 SALUDOS = [
     "¡Aquí Soap! ¿Qué pasa, equipo?",
     "Task Force 141, presente. ¿Cuál es el plan?",
-    "Estoy aquí. Y no, todavía no he volado nada por accidente.",
+    "Estoy aquí. ¿Cuál es el plan esta vez?",
     "¿Qué pasa, muchachos? ¿Todo tranquilo por aquí?",
     "Soap al habla. Espero que alguno tenga un plan decente.",
     "¡Equipo! ¿Quién está listo para una misión?",
-    "Informe de situación: sigo vivo, el café se acabó.",
+    "Todo en orden por aquí. De momento.",
     "Buenas, soldados. ¿Qué desastre tenemos hoy?",
     "MacTavish conectado. Price todavía no me ha regañado hoy.",
-    "¿Qué cuentan? Espero que no estén jugando como reclutas."
+    "¿Qué cuentan, camaradas? Intentemos que el plan dure más de un minuto."
 ]
 
 BROMAS = [
     "Mi plan era sencillo. Luego alguien dijo: «¿Y si explotamos todo?».",
-    "Ghost dice que no hago ruido. Eso es porque nunca me ha escuchado intentar cocinar.",
-    "Price me dijo que pensara antes de actuar. Llevo años intentando entender esa orden.",
-    "Una misión silenciosa conmigo es como una partida sin campers: una leyenda.",
+    "Ghost dice que no hago ruido. Debe de estar hablando de otra persona.",
+    "Price me pidió que pensara antes de actuar. Ahora improviso con más confianza.",
+    "Una misión silenciosa conmigo sería un milagro táctico.",
     "Si algo explota, yo no fui. Si explota dos veces, tampoco.",
     "¿Trabajo en equipo? Perfecto. ¿Cargar con todo el equipo yo solo? También parece habitual.",
-    "Mi currículum dice experto en improvisación. Price lo llama causar problemas.",
-    "No estoy diciendo que mi plan sea perfecto, pero al menos será memorable.",
+    "No digo que mi plan sea perfecto. Digo que Price todavía no ha encontrado uno mejor.",
+    "No prometo que el plan salga bien, pero prometo que no será aburrido.",
     "Ghost y yo tenemos un acuerdo: él pone la cara seria y yo hago los comentarios malos.",
-    "El problema de ser un buen soldado es que luego todos te piden que arregles sus desastres.",
-    "He sobrevivido a demasiadas misiones como para perder una discusión con un bot.",
+    "El problema de arreglar una misión es que luego te encargan la siguiente.",
+    "He salido de misiones peores que esta reunión. Por poco, pero he salido.",
     "Si me dieran una moneda por cada explosión, podría financiar mi propio helicóptero.",
-    "La discreción es importante. Por eso estoy hablando en mayúsculas mentalmente.",
-    "No es caos si tienes un plan. Y si no tienes plan, improvisa con confianza.",
+    "La discreción es importante. Llevo cinco minutos sin silbar; nuevo récord.",
+    "No es caos; es una maniobra que todavía no le he explicado al capitán.",
     "Necesito vacaciones. Un sitio tranquilo, sin disparos, explosiones ni órdenes de Price."
 ]
 
@@ -320,18 +318,22 @@ PREGUNTAS_SOAP = [
 ]
 
 def normalizar(texto):
-    return texto.lower().strip()
+    sin_acentos = unicodedata.normalize("NFD", texto.casefold())
+    return "".join(
+        caracter
+        for caracter in sin_acentos
+        if unicodedata.category(caracter) != "Mn"
+    ).strip()
 
 
 def normalizar_quiz(texto):
-    sin_acentos = unicodedata.normalize("NFD", texto.casefold())
-    return "".join(caracter for caracter in sin_acentos if unicodedata.category(caracter) != "Mn").strip()
+    return normalizar(texto)
 
 
 def resolver_respuesta_quiz(respuesta, opciones):
     respuesta = normalizar_quiz(respuesta)
     letra_texto = respuesta.rstrip(").").strip().upper()
-    if letra_texto and letra_texto in "ABCD":
+    if letra_texto in {"A", "B", "C", "D"}:
         return letra_texto
 
     opcion_texto = respuesta
@@ -671,22 +673,23 @@ async def estado(ctx):
 
 def categoria_quiz(texto):
     texto = normalizar_quiz(texto)
-    if any(alias in texto for alias in ("warzone", "wz")):
+    palabras = set(texto.split())
+    if palabras.intersection({"warzone", "wz"}):
         return "warzone"
-    if any(alias in texto for alias in ("campana", "historia", "singleplayer", "un jugador")):
+    if palabras.intersection({"campana", "historia", "singleplayer"}) or "un jugador" in texto:
         return "campana"
-    if any(alias in texto for alias in ("multijugador", "multi", "mp")):
+    if palabras.intersection({"multijugador", "multi", "mp"}):
         return "multi"
     return None
 
 
 def dificultad_quiz(texto):
-    texto = normalizar_quiz(texto)
-    if any(alias in texto for alias in ("facil", "faciles", "easy")):
+    palabras = set(normalizar_quiz(texto).split())
+    if palabras.intersection({"facil", "faciles", "easy"}):
         return "facil"
-    if any(alias in texto for alias in ("media", "medio", "normal", "intermedia", "intermedio")):
+    if palabras.intersection({"media", "medio", "normal", "intermedia", "intermedio"}):
         return "media"
-    if any(alias in texto for alias in ("dificil", "dificiles", "hard")):
+    if palabras.intersection({"dificil", "dificiles", "hard"}):
         return "dificil"
     return None
 
@@ -751,7 +754,7 @@ async def procesar_mensaje_quiz(message):
 
     _, _, opciones, correcta, explicacion = quiz["preguntas"][quiz["indice"]]
     letra = resolver_respuesta_quiz(respuesta, opciones)
-    if letra is None or letra not in "ABCD":
+    if letra not in {"A", "B", "C", "D"}:
         return False
 
     acierto = letra == correcta
@@ -773,11 +776,11 @@ async def procesar_mensaje_quiz(message):
         puntos = quiz["puntos"]
         quizzes_activos.pop(clave, None)
         cierre = (
-            "Dominio total del informe."
+            "Cinco de cinco. Price te dejaría elegir el punto de inserción; no se lo cuentes."
             if puntos == len(quiz["preguntas"])
-            else "Buen trabajo; repasa los datos que fallaron."
+            else "Buen informe. Repasa las que fallaron y vuelves a la carga."
             if puntos >= 3
-            else "Toca volver a los archivos de la 141."
+            else "A Price no le enseñes ese resultado. Repasa el informe y prueba otra vez."
         )
         await message.channel.send(
             f"{resultado}\n\n**Quiz terminado:** {message.author.mention} "
@@ -1236,7 +1239,6 @@ async def on_message(message):
     # Solo registra actividad humana para la charla espontánea.
     if not message.author.bot:
         ultimo_canal_activo[message.channel.id] = time.time()
-        ultimo_mensaje_por_canal[message.channel.id] = time.time()
 
     # No procesa comandos ni conversa con otros bots salvo Miku.
     if message.author.bot:
@@ -1256,9 +1258,6 @@ async def on_message(message):
         return
     if message.content.startswith("!"):
         return
-
-    if message.author.id == OWNER_ID:
-        pass
 
     texto = normalizar(message.content)
     ahora = time.time()
@@ -1328,11 +1327,11 @@ async def on_command_error(ctx, error):
         return
 
     if isinstance(error, commands.CommandOnCooldown):
-        await ctx.send("Espera un poco, soldado. Estoy procesando la petición.")
+        await ctx.send("Dame un momento, compañero. Enseguida estoy contigo.")
         return
 
     logger.error("Error en comando: %s", error)
-    await ctx.send("Algo salió mal. Inténtalo de nuevo más tarde.")
+    await ctx.send("Algo se torció en la operación. Prueba otra vez en un momento.")
 
 
 # =========================================================
